@@ -1,0 +1,1 @@
+{"version":"0.2.0","configurations":[{"type":"node","request":"launch","name":"Run SecureBank","program":"${workspaceFolder}/server.mjs","runtimeArgs":["--env-file-if-exists=.env"],"console":"integratedTerminal"}]}
