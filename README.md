@@ -1,94 +1,66 @@
-# SecureBank — Secure Banking Account Management System
+# SecureBank v1.1 — Secure Banking Account Management System
 
-Academic simulation. No real funds or personal data should be used.
+Academic simulation only: **no real funds or real customer data**.
 
-## Run in VS Code (Windows, macOS or Linux)
-1. Install Node.js 22.13 or later (Node 22 LTS recommended).
-2. Extract the ZIP and open the SecureBank folder in VS Code.
-3. Open Terminal > New Terminal. Run `node -v`, then `npm start`.
-4. Open http://localhost:3000. No npm install, Docker, or external database required.
-5. To stop, press Ctrl+C. To run integration tests, use `npm test` in a separate terminal.
+## Windows / VS Code quick start
 
-Optional: copy `.env.example` to `.env` to customize settings. VS Code F5 also starts the application. The first startup creates the local SQLite database, encryption key and demo accounts under `.data/`. Stop the server before deleting `.data/` to reset the demo (all local records will be lost).
+1. Install Node.js 22.13+ (Node 24 is also supported).
+2. Extract this ZIP and open the folder that contains `package.json` in VS Code.
+3. In Terminal run `node -v`, then `npm start`.
+4. Open http://localhost:3000 and log in as `ali@securebank.test` / `DemoBank!2026`.
+5. Stop with Ctrl+C. Run all tests with `npm test`.
 
-## Demo accounts
-All four demo users have password `DemoBank!2026`.
+No external libraries, `npm install`, or separate DB installation required. The SQLite database and a random encryption key are created in `.data` at first launch. **Keep `.data/key` safely**: deleting it makes existing encrypted fields unreadable. `.data` is gitignored. To reset a *demo*, stop the server and delete `.data` (this permanently destroys local demo data).
 
-| Email | Role | Account | Initial balance |
-|---|---|---|---|
-| ali@securebank.test | Customer | 100000000001 | PKR 150,000 |
-| sara@securebank.test | Customer | 100000000002 | PKR 75,000 |
-| staff@securebank.test | Bank staff | — | — |
-| admin@securebank.test | Admin | — | — |
+## Demo roles
+
+| User | Password | Role |
+| --- | --- | --- |
+| ali@securebank.test | DemoBank!2026 | Customer |
+| sara@securebank.test | DemoBank!2026 | Customer |
+| staff@securebank.test | DemoBank!2026 | Bank staff |
+| admin@securebank.test | DemoBank!2026 | Admin |
+
+Accounts: Ali `100000000001` (PKR 150,000); Sara `100000000002` (PKR 75,000). Amounts in storage are **integer paisa**.
+
+## Five logical security layers
+
+1. **Transport/request boundary:** localhost-only listener, 16KiB JSON body limit, JSON-only writes, same-origin/Fetch-Metadata/Referer checks for cookie-bearing mutations, CSP, clickjacking and cache headers, rate limits.
+2. **Authentication and authorization:** salted scrypt hashes, random session tokens hashed in SQLite, HttpOnly SameSite cookies, optional one-time OTP (terminal-only demo), role-based and ownership checks.
+3. **Banking and business logic:** server-side input validation, max account counts checked inside transaction, idempotent request IDs, integer-money bounds, atomic transfer debit/credit.
+4. **Database:** SQLite prepared `?` parameters (`db.prepare().get/.run/.all`), foreign keys, constraints, encrypted fields (AES-256-GCM), HMAC account lookup.
+5. **Audit and integrity:** encrypted audit payloads, append-only SQL triggers, chained HMAC digests and contiguous sequence checks.
+
+## Inbound and outbound security
+
+Inbound attacks tested: SQL injection strings, forged cross-site requests, invalid nested JSON input, unauthorized account access, repeated transfer request IDs, insufficient funds and audit tampering. The API binds every user value as a prepared parameter instead of concatenating it into SQL. Client-supplied role fields are ignored on registration.
+
+Outbound protection: endpoint-specific responses, masked bank account identifiers for staff, exclusion of password hashes/session secrets, output encoding in the frontend (`esc()`), CSP and `Cache-Control: no-store`, encryption at rest for specified sensitive fields. Not all database columns are encrypted: emails, balances, IDs and dates remain readable.
+
+## Important limitations
+
+**This is not a production banking system.** Local HTTP has no TLS; proxy deployment would need HTTPS, `COOKIE_SECURE=1` and reviewed host/forwarded-header handling. OTP is logged in a development terminal and is not an independent factor. Rate limits are in memory; a service restart resets them. The local encryption key is on the same host as the SQLite file unless supplied externally. A privileged host attacker can steal key/data, remove DB triggers, truncate the audit log or forge a replacement chain; HMAC chain checks are not externally anchored. The app does **not** implement outbound-network data loss prevention, a WAF, DB server network firewall or full penetration-tested protection. Never expose demo credentials outside localhost. Use isolated OS accounts, backups, full-disk encryption and external log anchoring for further hardening.
+
+## Test evidence
+
+`npm test` runs the original banking workflow suite (login, RBAC, transfers, OTP, audit, freeze/unfreeze, registration) plus targeted security regression checks (cross-origin rejections, SQL injection strings, output minimization, invalid notes, SQL audit triggers). Node 22 may display a SQLite experimental warning.
 
 ## Presentation walkthrough
-1. Sign in as Ali; transfer PKR 1,000 to Sara. Confirm and note the reference. Check the balance and history.
-2. Sign out and sign in as Sara. Confirm the incoming transaction and balance.
-3. Try a transfer exceeding the available balance; verify that neither balance changes.
-4. Enable two-step verification in Security Center using the current password. Sign out and sign back in. Read the demo OTP from the server terminal; enter it in the browser. Wrong codes are rejected, codes expire in five minutes, and valid codes cannot be reused.
-5. Sign in as staff and freeze an account. Staff cannot transfer funds or read the admin security log.
-6. Sign in as admin, review audit events and the HMAC integrity indicator. Admin may disable users and revoke their sessions.
-7. Run `npm test` to demonstrate server-side role and ownership enforcement, transfer consistency, OTP replay rejection, encrypted storage and audit append-only triggers.
 
-## Architecture
-Browser UI (HTML/CSS/JavaScript) -> same-origin HTTP JSON API (Node.js) -> SQLite (prepared statements, foreign keys, constraints, WAL and atomic transactions).
+1. `npm start`, open localhost:3000. Sign in as Ali and transfer PKR 1,000 to Sara.
+2. Confirm balances; retry the same request ID using integration tests to show idempotency.
+3. As staff, freeze Ali's account; further transfers fail.
+4. As admin, open audit events and integrity verification; show encrypted SQL fields using test code.
+5. Enable OTP for Ali; on next login use the six-digit code logged in the terminal; attempt replay.
+6. Run `npm test` and explain how `db.prepare(q).run(...values)` binds data safely.
 
-### Database ERD
-```mermaid
-erDiagram
- USERS ||--o{ ACCOUNTS : owns
- USERS ||--o{ SESSIONS : authenticates
- USERS ||--o{ CHALLENGES : verifies
- ACCOUNTS ||--o{ TRANSFERS : sends
- ACCOUNTS ||--o{ TRANSFERS : receives
- USERS o|--o{ AUDIT : performs
-```
+## Files
 
-## Security requirements
-| Requirement | Implementation |
-|---|---|
-| Customer accounts | Registration, savings/current accounts, balances, freeze/unfreeze |
-| Transactions | Internal transfers, history, insufficient-funds checks, integer paisa, atomic debit/credit, request ID deduplication |
-| Authentication | Salted scrypt password hashing; random opaque session tokens stored as hashes; HttpOnly SameSite cookies; eight-hour expiry |
-| Optional OTP | Cryptographically generated six digits, HMAC storage, five-minute expiry, five attempts, one-time consumption; terminal delivery for local demo |
-| Cryptography | AES-256-GCM with random nonce, authentication tag and contextual associated data; HMAC account lookup and audit chain |
-| Authorization | Customer ownership checks; separate staff/admin APIs; registration never accepts a privileged role |
-| Database security | Parameterized SQL, constraints, foreign keys, transaction rollback, local key file, ignored runtime data |
-| Audit | Encrypted event details, linked HMAC digests, update/delete prevention triggers, admin viewer |
+- `server.mjs`: backend, SQLite schema, API, cryptography and authorization.
+- `public/`: original SecureBank V2 browser UI (HTML, CSS, JavaScript).
+- `test/bank.test.mjs`: end-to-end banking tests.
+- `test/security.test.mjs`: attack regression tests.
+- `.github/workflows/test.yml`: GitHub Actions test workflow.
+- `SECURITY-REPORT.md`: security findings / safeguards / limitations.
 
-## Role matrix
-| Action | Customer | Staff | Admin |
-|---|---|---|---|
-| Own accounts and transfers | Yes | No | No |
-| Freeze/unfreeze accounts | No | Yes | Yes |
-| View masked account directory | No | Yes | Yes |
-| Disable/enable users | No | No | Yes |
-| Review audit trail | No | No | Yes |
-| Manage own OTP | Yes | Yes | Yes |
-
-## API
-Public POST: `/api/register`, `/api/login`, `/api/otp`.
-Authenticated GET: `/api/me`; POST: `/api/logout`, `/api/security`.
-Customer GET: `/api/accounts`, `/api/history`; POST: `/api/accounts`, `/api/transfer`.
-Staff/admin GET: `/api/staff`; POST: `/api/account-status`.
-Admin GET: `/api/admin`; POST: `/api/user-status`.
-Transfer amounts are integer paisa (PKR 1 = 100). The UI converts amounts automatically.
-
-## GitHub
-Create a new empty repository on GitHub, then from this folder run:
-```sh
-git init
-git add .
-git commit -m "Initial SecureBank implementation with security tests"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/securebank.git
-git push -u origin main
-```
-The GitHub Actions workflow runs integration tests on pushes and pull requests. `.env`, `.data`, database files and keys are excluded from Git.
-
-## Limitations and design decisions
-This is a local academic prototype, not a production bank. Node.js built-ins and SQLite were selected in place of the earlier proposed NestJS/Next.js/PostgreSQL stack to enable a dependency-free run. OTP is displayed in the server terminal, not sent via email/SMS, so it demonstrates the OTP lifecycle rather than independent-factor delivery. Local HTTP is used; public deployment would require TLS, secure cookies, real OTP delivery and production provisioning. Account number, account type, customer name, transfer amount/note and audit payloads are field-encrypted; balances, email, IDs, status and timestamps remain readable for operational queries. The encryption key is stored separately from the database but on the same local machine by default. The HMAC chain detects modifications but cannot independently detect truncation of the end of the log; a privileged database operator can remove triggers. Rate limits are in-memory and reset on restart. Seeded credentials are public demo credentials; do not deploy with them. No deposits/withdrawals through external payment networks, password recovery or live financial integrations. Automated API tests do not replace browser testing, security review or penetration testing. Node 22 may display an experimental SQLite warning; this is expected.
-
-## V2 interface update
-
-The refreshed interface uses local CSS and JavaScript only. To upgrade an existing installation, replace only its public folder with the public folder from this archive while the server is stopped. Keep your existing .data folder and .env file (if present). Start with npm start.
+See `.env.example` for optional settings. Do not commit `.env`, `.data/`, secret keys, or real customer records.

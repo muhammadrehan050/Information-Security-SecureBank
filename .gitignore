@@ -1,4 +1,7 @@
-.env
 .data/
+.env
 node_modules/
-*.sqlite*
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.zip
