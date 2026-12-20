@@ -5,3 +5,9 @@ node_modules/
 *.sqlite-shm
 *.sqlite-wal
 *.zip
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pem
+*.key
