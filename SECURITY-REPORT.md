@@ -1,43 +1,30 @@
-# SecureBank v1.1 security review (academic demo)
+# SecureBank v3.0 — security review and threat model
 
-## Baseline findings
+Scope: local academic banking; customer, bank staff, admin, MySQL app account and local operator are distinct roles. Trust boundaries are the browser/API, API/DB, crypto helper and local host.
 
-The initial repository already used SQLite prepared statements for the query functions (`one`, `all`, `run`), AES-256-GCM for selected records, salted scrypt passwords, role restrictions, transactional transfers, one-time OTP challenges and SQL audit triggers. There were no discovered user-controlled SQL string concatenations in the reviewed server file.
+| Risk | Implemented control | Remaining limitation |
+|---|---|---|
+| SQL injection | MySQL connector parameter binding; static SQL; schema constraints | Audit new queries and static migration identifier allowlist |
+| CSRF / forged writes | JSON-only mutations, host allowlist, Origin and Fetch Metadata validation, Strict cookies | Local deployment only; not reverse-proxy hardened |
+| Unauthorized access | Role checks, account ownership, session expiration, hashed session tokens, revocation | Operator/root can override DB |
+| Credential theft | bcrypt, legacy scrypt rehash, secure HttpOnly cookie, optional login OTP | Demo OTP in terminal is not independent MFA |
+| Payment abuse | Required session-bound OTP, attempts/expiry, atomic transfer, uniqueness, cap | No real ledger/reconciliation or chargebacks |
+| Inbound data | 16 KiB body cap, validation, rate limits, generic 500 | Not a WAF or DDoS defense |
+| Outbound exposure | Endpoint-scoped responses, no session hashes, masking, escaped HTML, CSP, no-store | Not egress firewall/DLP; authorized exports contain customer data |
+| Database leak | AES-256-GCM selected fields, HMAC account lookup, least-privilege dedicated account | Balances/email plaintext; keys are local; no full-disk encryption |
+| Audit changes | No-update/no-delete SQL triggers, HMAC chain, serialized writes | No external anchor; privileged truncation/forgery possible |
+| Fraud indicators | Rule-based risk score using amount, daily frequency and new recipient, stored in encrypted audit details | Informational only, no ML or automated fraud decisions; limited dashboard window |
+| Account isolation | Owner-scoped beneficiary queries and encrypted details; session revoke only current owner | No per-row database permissions; API must enforce scope |
 
-## Changes in v1.1
+The setup creates a restricted app account. Existing privileges are not automatically revoked; inspect SHOW GRANTS and remove any obsolete broader grant. Keep .env, certificates, keys and database backups outside Git; protect filesystem access and retain backup copies of encryption keys. TLS certificate is self-signed for localhost; restrict access. No production use. Rate limits are in memory, and the advisory lock serializes database operations for consistency rather than scalability.
 
-- Added checks to reject cross-origin cookie-authenticated POSTs even if the `Origin` header is absent (using `Sec-Fetch-Site` or exact same-origin `Referer` as fallback). Unauthenticated non-browser scripts are still allowed to POST JSON without a cookie and without browser metadata.
-- Request bodies are bounded by **byte length**, not JavaScript string length.
-- Transfer note types and length are validated; objects and arrays are rejected rather than being silently stringified.
-- Account-count check is inside `BEGIN IMMEDIATE`, avoiding a time-of-check/time-of-use race.
-- Recipient balance safe-integer overflow guard and HMAC audit sequence gap detection were added.
-- Added permission policy header and `test/security.test.mjs` regression tests.
-- Maintained backward-compatible schema, existing API shape, frontend and demo identities.
+## Explainable risk model
 
-## Threat/control matrix
+40 points: PKR 50,000 or more; 35 points: at least 3 prior UTC-day outbound transfers; 25 points: first transfer to recipient. LOW <35, MEDIUM 35–59, HIGH >=60. This is a transparent educational rule set, not a calibrated fraud probability. All transfers still require OTP regardless of score. Rejected authenticated requests and OTP failures create audit alerts without storing passwords, tokens, OTPs or raw input.
 
-| Threat | Control | Caveat |
-| --- | --- | --- |
-| SQL injection | `db.prepare(sql).get/run/all(...bindings)` and SQL constraints | Unsafe queries introduced later must still be reviewed |
-| Cross-site cookie POST (CSRF) | `SameSite=Strict`; origin / fetch metadata / referer validation | Not a general authentication mechanism or proxy deployment policy |
-| Oversized inbound JSON | 16KiB byte cap and JSON content-type checks | Memory/process exhaustion still requires infrastructure safeguards |
-| Unauthorized account access | Per-route roles + owner filtering | Review future routes separately |
-| Double debit | `BEGIN IMMEDIATE`, unique idempotency key, insufficient-funds check | Real interbank transfers require ledgers and reconciliation |
-| Sensitive data extraction | Field AES-GCM and scoped responses, hashed passwords | Emails/balances and other fields remain plaintext; host-level compromise is not prevented |
-| Audit modification | SQL no-update/no-delete triggers and linked HMAC chain | Admin/root can remove triggers or truncate the last records; external anchoring absent |
-| XSS / data leakage to frontend | HTML escaping, CSP, `Cache-Control:no-store` | Browser security needs continuing review |
-| Password spraying | Limited in-memory counters | Shared distributed store needed for multi-instance apps |
+## Verification
 
-## Layer count
-
-Five *logical* layers: (1) HTTP perimeter; (2) auth/roles; (3) transaction rules; (4) DB cryptography and constraints; (5) audit chain. These are overlapping safeguards, not five network appliances.
-
-## Test commands
-
-```shell
-node -v
-npm test
-npm start
-```
-
-Demo only. Do not use on an open network or with real customer data.
+- Python unit and mocked-DB API suite: cryptography, risk rules, origin/host, RBAC, parameter binding and session response minimization.
+- Optional disposable live MySQL suite: bootstrap, registration seed, payment OTP, replay, conservation, beneficiaries, session revocation and audit chain.
+- Legacy SQLite regression tests are retained separately.
+- Browser regression: manually verify OTP UI, wrong-code handling, statements and role screens on local HTTPS. No assertion of production security certification.

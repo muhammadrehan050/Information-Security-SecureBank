@@ -1,4 +1,5 @@
 import re
+import os
 
 from flask import Blueprint, request, jsonify, g
 
@@ -148,7 +149,7 @@ def login():
 
         log_event(user["id"], "OTP_ISSUED")
 
-        return jsonify(challenge=challenge)
+        return jsonify(challenge=challenge, demoMode=os.getenv("DEMO_MODE", "0") == "1")
 
     log_event(user["id"], "LOGIN_SUCCESS")
 
@@ -170,6 +171,7 @@ def login_otp():
         )
 
     if not result:
+        log_event(None, "LOGIN_OTP_REJECTED")
         return jsonify(error="Invalid or expired OTP"), 401
 
     user = fetch_one(

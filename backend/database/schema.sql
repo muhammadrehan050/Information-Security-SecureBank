@@ -64,17 +64,22 @@ CREATE TABLE IF NOT EXISTS audit (
     digest CHAR(64) NOT NULL
 ) ENGINE=InnoDB;
 
-DROP TRIGGER IF EXISTS audit_no_update;
-DROP TRIGGER IF EXISTS audit_no_delete;
-
-CREATE TRIGGER audit_no_update
+CREATE TRIGGER IF NOT EXISTS audit_no_update
 BEFORE UPDATE ON audit
 FOR EACH ROW
 SIGNAL SQLSTATE '45000'
 SET MESSAGE_TEXT = 'Audit records cannot be modified';
 
-CREATE TRIGGER audit_no_delete
+CREATE TRIGGER IF NOT EXISTS audit_no_delete
 BEFORE DELETE ON audit
 FOR EACH ROW
 SIGNAL SQLSTATE '45000'
 SET MESSAGE_TEXT = 'Audit records cannot be deleted';
+
+CREATE TABLE IF NOT EXISTS beneficiaries (
+    id CHAR(64) PRIMARY KEY,
+    owner CHAR(64) NOT NULL,
+    details TEXT NOT NULL,
+    FOREIGN KEY (owner) REFERENCES users(id),
+    INDEX (owner)
+) ENGINE=InnoDB;

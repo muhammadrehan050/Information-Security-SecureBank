@@ -101,6 +101,14 @@ def security_headers(response):
         "camera=(), microphone=(), geolocation=()"
     )
 
+    if request.is_secure:
+        response.headers["Strict-Transport-Security"] = "max-age=86400"
+    if getattr(g, "user", None) and response.status_code in (400, 403, 409):
+        try:
+            from backend.services.audit import log_event
+            log_event(g.user["id"], "REQUEST_REJECTED", {"endpoint": request.endpoint, "status": response.status_code})
+        except Exception:
+            app.logger.warning("Security event could not be recorded")
     return response
 
 
@@ -151,7 +159,7 @@ def health():
 
     return jsonify(
         status="ok",
-        service="SecureBank v2.0",
+        service="SecureBank v3.0",
         backend="Python Flask",
         database="MySQL"
     )
@@ -164,13 +172,14 @@ def health():
 from backend.routes.auth_routes import auth_bp
 from backend.routes.bank_routes import bank_bp
 from backend.routes.admin_routes import admin_bp
+from backend.routes.experience_routes import experience_bp
 
 
 # ==========================================
 # ENDPOINT SECURITY RATE LIMITS
 # ==========================================
 
-limiter.limit("5 per minute")(auth_bp)
+limiter.limit("60 per minute")(auth_bp)
 limiter.limit("30 per minute")(bank_bp)
 limiter.limit("30 per minute")(admin_bp)
 
@@ -182,6 +191,8 @@ limiter.limit("30 per minute")(admin_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(bank_bp)
 app.register_blueprint(admin_bp)
+limiter.limit("30 per minute")(experience_bp)
+app.register_blueprint(experience_bp)
 
 
 # ==========================================
@@ -216,7 +227,7 @@ if __name__ == "__main__":
         port=5000,
         debug=False,
         ssl_context=(
-            str(ROOT / ".data" / "cert.pem"),
-            str(ROOT / ".data" / "private.key")
+            os.getenv("TLS_CERT", str(ROOT / ".data" / "cert.pem")),
+            os.getenv("TLS_KEY", str(ROOT / ".data" / "private.key"))
         )
     )

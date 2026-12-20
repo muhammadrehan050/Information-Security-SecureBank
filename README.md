@@ -1,66 +1,104 @@
-# SecureBank v1.1 — Secure Banking Account Management System
+# SecureBank v3.0 · Secure Banking Account Management System
 
-Academic simulation only: **no real funds or real customer data**.
+A local academic banking simulation with a Python Flask API, MySQL/InnoDB storage, a responsive vanilla HTML/CSS/JavaScript client, bcrypt authentication, AES-256-GCM protected fields and transaction-bound OTPs. No real funds, real email or real banking integrations are required.
 
-## Windows / VS Code quick start
+## Features
 
-1. Install Node.js 22.13+ (Node 24 is also supported).
-2. Extract this ZIP and open the folder that contains `package.json` in VS Code.
-3. In Terminal run `node -v`, then `npm start`.
-4. Open http://localhost:3000 and log in as `ali@securebank.test` / `DemoBank!2026`.
-5. Stop with Ctrl+C. Run all tests with `npm test`.
+- Customers: registration, login, account opening and balances, payment verification, recent history and CSV/PDF-printable statements and receipts, encrypted saved beneficiaries.
+- Account security: optional login OTP, mandatory transfer OTP, other-session revocation, frozen accounts, and owner-scoped access.
+- Staff: masked account administration and freeze/unfreeze.
+- Admin: customer activation, security operations dashboard, HMAC-linked audit events, rejection counts and explainable transaction risk flags.
+- UI: responsive cards and navigation, light/dark preference, cash-flow summary, real activity tables.
+- Payments: integer paisa, atomic debit and credit, unique request IDs, UTC daily debit limit (PKR 1,000,000), five OTP attempts, five-minute expiry and session binding.
 
-No external libraries, `npm install`, or separate DB installation required. The SQLite database and a random encryption key are created in `.data` at first launch. **Keep `.data/key` safely**: deleting it makes existing encrypted fields unreadable. `.data` is gitignored. To reset a *demo*, stop the server and delete `.data` (this permanently destroys local demo data).
+## Quick start (Windows CMD)
 
-## Demo roles
+Prerequisites: Python 3.10+ (3.12 in CI), Node.js 24, MySQL 8.4 running on localhost; npm for local TLS certificate generation. Node is used as an AES helper, not as the primary backend.
 
-| User | Password | Role |
-| --- | --- | --- |
-| ali@securebank.test | DemoBank!2026 | Customer |
-| sara@securebank.test | DemoBank!2026 | Customer |
-| staff@securebank.test | DemoBank!2026 | Bank staff |
-| admin@securebank.test | DemoBank!2026 | Admin |
+For a **new installation**:
 
-Accounts: Ali `100000000001` (PKR 150,000); Sara `100000000002` (PKR 75,000). Amounts in storage are **integer paisa**.
+```cmd
+python -m venv .venv
+.venv\Scripts\activate.bat
+python -m pip install -r requirements.txt
+npm ci
+python -m backend.database.setup
+python -m backend.database.seed
+python app.py
+```
 
-## Five logical security layers
+Setup prompts for the local MySQL root password (not stored), creates the dedicated schema/account/grants, and saves random secrets only to the ignored .env. The optional seed only inserts synthetic demo records into an empty users table. A self-signed local HTTPS certificate is generated using Node.js selfsigned.
 
-1. **Transport/request boundary:** localhost-only listener, 16KiB JSON body limit, JSON-only writes, same-origin/Fetch-Metadata/Referer checks for cookie-bearing mutations, CSP, clickjacking and cache headers, rate limits.
-2. **Authentication and authorization:** salted scrypt hashes, random session tokens hashed in SQLite, HttpOnly SameSite cookies, optional one-time OTP (terminal-only demo), role-based and ownership checks.
-3. **Banking and business logic:** server-side input validation, max account counts checked inside transaction, idempotent request IDs, integer-money bounds, atomic transfer debit/credit.
-4. **Database:** SQLite prepared `?` parameters (`db.prepare().get/.run/.all`), foreign keys, constraints, encrypted fields (AES-256-GCM), HMAC account lookup.
-5. **Audit and integrity:** encrypted audit payloads, append-only SQL triggers, chained HMAC digests and contiguous sequence checks.
+For an **existing v2 installation**: back up MySQL, the old database and .env/key in a private protected location first. Stop the application, keep the existing .env and .data, pull the latest commit and then run:
 
-## Inbound and outbound security
+```cmd
+python -m pip install -r requirements.txt
+npm ci
+python -m backend.database.setup
+python app.py
+```
 
-Inbound attacks tested: SQL injection strings, forged cross-site requests, invalid nested JSON input, unauthorized account access, repeated transfer request IDs, insufficient funds and audit tampering. The API binds every user value as a prepared parameter instead of concatenating it into SQL. Client-supplied role fields are ignored on registration.
+Setup adds the beneficiaries table/grants without deleting existing banking rows, keeps existing encryption keys and does not reset balances. Do not seed or migrate an already populated database. If using an existing custom database app account, manually apply schema and permissions instead. If it was previously granted broader privileges, review/revoke those separately.
 
-Outbound protection: endpoint-specific responses, masked bank account identifiers for staff, exclusion of password hashes/session secrets, output encoding in the frontend (`esc()`), CSP and `Cache-Control: no-store`, encryption at rest for specified sensitive fields. Not all database columns are encrypted: emails, balances, IDs and dates remain readable.
+Visit **https://127.0.0.1:5000**. A locally generated self-signed certificate is not publicly trusted; verify its fingerprint or trust it only within your local demo environment. Run npm ci before setup, or provide existing TLS_CERT and TLS_KEY paths in .env. Do not disable HTTPS or browser protections system-wide.
 
-## Important limitations
+Example synthetic users (only on new demo seed):
 
-**This is not a production banking system.** Local HTTP has no TLS; proxy deployment would need HTTPS, `COOKIE_SECURE=1` and reviewed host/forwarded-header handling. OTP is logged in a development terminal and is not an independent factor. Rate limits are in memory; a service restart resets them. The local encryption key is on the same host as the SQLite file unless supplied externally. A privileged host attacker can steal key/data, remove DB triggers, truncate the audit log or forge a replacement chain; HMAC chain checks are not externally anchored. The app does **not** implement outbound-network data loss prevention, a WAF, DB server network firewall or full penetration-tested protection. Never expose demo credentials outside localhost. Use isolated OS accounts, backups, full-disk encryption and external log anchoring for further hardening.
+| Email | Role |
+| --- | --- |
+| ali@securebank.test | Customer |
+| sara@securebank.test | Customer |
+| staff@securebank.test | Bank staff |
+| admin@securebank.test | Admin |
 
-## Test evidence
+Demo password: `DemoBank!2026`. Keep this system on localhost and never use these accounts with real data. In demo mode, OTPs are displayed in the local server terminal as simulated email, never returned by an API. Live SMTP is optional and not needed for this assignment.
 
-`npm test` runs the original banking workflow suite (login, RBAC, transfers, OTP, audit, freeze/unfreeze, registration) plus targeted security regression checks (cross-origin rejections, SQL injection strings, output minimization, invalid notes, SQL audit triggers). Node 22 may display a SQLite experimental warning.
+## Architecture
 
-## Presentation walkthrough
+```mermaid
+flowchart TD
+    A[Browser · HTML CSS JS] -->|HTTPS JSON| B[Flask request boundary]
+    B --> C[Authentication · roles · ownership]
+    C --> D[Banking and experience routes]
+    D --> E[OTP / audit / risk services]
+    D --> F[Parameterized MySQL data access]
+    E --> F
+    E --> G[Node AES-GCM helper]
+    F --> H[(MySQL InnoDB)]
+```
 
-1. `npm start`, open localhost:3000. Sign in as Ali and transfer PKR 1,000 to Sara.
-2. Confirm balances; retry the same request ID using integration tests to show idempotency.
-3. As staff, freeze Ali's account; further transfers fail.
-4. As admin, open audit events and integrity verification; show encrypted SQL fields using test code.
-5. Enable OTP for Ali; on next login use the six-digit code logged in the terminal; attempt replay.
-6. Run `npm test` and explain how `db.prepare(q).run(...values)` binds data safely.
+Six logical defense layers: request boundary, authentication, authorization, banking rules, database/cryptography, audit/monitoring. These are overlapping application defenses, not six physical network firewalls.
 
-## Files
+```mermaid
+erDiagram
+    USERS ||--o{ ACCOUNTS : owns
+    USERS ||--o{ SESSIONS : authenticates
+    USERS ||--o{ CHALLENGES : verifies
+    USERS ||--o{ BENEFICIARIES : saves
+    ACCOUNTS ||--o{ TRANSFERS : sends
+    ACCOUNTS ||--o{ TRANSFERS : receives
+    USERS ||--o{ AUDIT : actor_optional
+```
 
-- `server.mjs`: backend, SQLite schema, API, cryptography and authorization.
-- `public/`: original SecureBank V2 browser UI (HTML, CSS, JavaScript).
-- `test/bank.test.mjs`: end-to-end banking tests.
-- `test/security.test.mjs`: attack regression tests.
-- `.github/workflows/test.yml`: GitHub Actions test workflow.
-- `SECURITY-REPORT.md`: security findings / safeguards / limitations.
+Selected private fields are AES-GCM encrypted: user names, account details, transaction notes/amounts, OTP payloads, beneficiaries and audit details. Emails, balances, IDs, timestamps and some metadata remain plaintext. See [security report](SECURITY-REPORT.md).
 
-See `.env.example` for optional settings. Do not commit `.env`, `.data/`, secret keys, or real customer records.
+## Testing
+
+```cmd
+python -m pytest -q tests
+node --check public/app.js
+npm test
+```
+
+Default Python tests are local unit/API tests with mocked database access where noted; they do not modify your existing DB. The separate MySQL integration test requires an explicitly enabled disposable database (see GitHub workflow); it refuses a nonempty schema. The legacy Node/SQLite tests remain as regression coverage of the v1.1 backend, not evidence of Flask/MySQL behavior. The legacy backend is not the recommended v3 entry point.
+
+## Demonstration
+
+1. Sign in as Ali. Open an account, save Sara's account number and initiate a small simulated payment.
+2. Verify that the balance is unchanged before OTP verification; enter the code from your local terminal. Review the receipt and transaction history.
+3. Save a statement using the browser print-to-PDF option or download CSV.
+4. Open a second browser session and revoke it from Security center.
+5. Sign in as staff to demonstrate account freeze. Sign in as admin to inspect actual audit events and integrity, payment risk rules and rejected activity.
+6. Run tests and show prepared parameter binding, encrypted fields and append-only audit triggers.
+
+This is a classroom project, not a production bank or a penetration-tested payment service.

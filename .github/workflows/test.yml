@@ -1,13 +1,46 @@
 name: SecureBank Tests
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  test:
+  legacy:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm test
+  flask:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      RUN_MYSQL_TESTS: '1'
+      TEST_MYSQL_ROOT_PASSWORD: ci-only-root-password
+      DB_PASSWORD: ci-only-demo-app-password
+      SECRET_KEY: ci-only-flask-test-secret
+      ENCRYPTION_KEY: 'abababababababababababababababababababababababababababababababab'
+      DEMO_MODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q app.py backend
+      - run: node --check public/app.js
+      - run: python -m pytest -q tests

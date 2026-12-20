@@ -4,7 +4,7 @@ import time
 import hmac
 import secrets
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from flask import Blueprint, request, jsonify, g
 
@@ -19,6 +19,7 @@ from backend.security.crypto import (
 
 from backend.services.auth import require_auth
 from backend.services.audit import append_audit
+from backend.services.risk import assess_transfer
 from backend.services.otp import (
     create_challenge, verify_challenge
 )
@@ -342,6 +343,7 @@ def verify_transfer():
                 session_id
             )
         ):
+            append_audit(cursor, owner, "CROSS_SESSION_OTP_BLOCKED")
             return jsonify(
                 error="OTP belongs to another session"
             ), 403
@@ -357,6 +359,7 @@ def verify_transfer():
         )
 
         if not result:
+            append_audit(cursor, owner, "TRANSFER_OTP_REJECTED")
             return jsonify(
                 error="Invalid or expired OTP"
             ), 401
@@ -460,6 +463,26 @@ def verify_transfer():
                 error="Balance limit exceeded"
             ), 400
 
+        # Enforce a customer-wide UTC daily debit cap under the transaction lock.
+        today_utc = datetime.now(timezone.utc).date()
+        day = today_utc.isoformat()
+        tomorrow = (today_utc + timedelta(days=1)).isoformat()
+        cursor.execute(
+            """SELECT t.id, t.details FROM transfers t JOIN accounts a
+            ON a.id=t.sender WHERE a.owner=%s AND t.created >= %s AND t.created < %s""",
+            (owner, day, tomorrow),
+        )
+        today = cursor.fetchall()
+        total = sum(decrypt_data(t["details"], "transfer:" + t["id"])["amount"] for t in today)
+        if total + amount > 100_000_000:
+            append_audit(cursor, owner, "DAILY_LIMIT_BLOCKED", {"amount": amount})
+            return jsonify(error="Daily debit limit of PKR 1,000,000 exceeded"), 400
+        cursor.execute(
+            """SELECT t.id FROM transfers t JOIN accounts a ON a.id=t.sender
+            WHERE a.owner=%s AND t.receiver=%s LIMIT 1""", (owner, receiver)
+        )
+        risk = assess_transfer(amount, len(today), cursor.fetchone() is None)
+
         transfer_id = generate_token()
 
         # Atomic debit
@@ -524,13 +547,15 @@ def verify_transfer():
                 "id": transfer_id,
                 "amount": amount,
                 "otp_verified": True,
-                "session_verified": True
+                "session_verified": True,
+                "risk": risk
             }
         )
 
     return jsonify(
         reference=transfer_id,
-        message="Transfer successfully completed"
+        message="Transfer successfully completed",
+        risk=risk
     )
 
 
